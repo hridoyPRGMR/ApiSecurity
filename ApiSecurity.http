@@ -1,0 +1,6 @@
+@ApiSecurity_HostAddress = http://localhost:5265
+
+GET {{ApiSecurity_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###

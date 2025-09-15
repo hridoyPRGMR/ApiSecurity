@@ -1,0 +1,37 @@
+## Visual Studio
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+## Build & output directories
+bin/
+obj/
+out/
+
+## Rider IDE
+.idea/
+
+## OS generated files
+.DS_Store
+Thumbs.db
+
+## ASP.NET Core runtime files
+*.db
+*.log
+
+## NuGet packages
+*.nupkg
+*.snupkg
+*.nuget.props
+*.nuget.targets
+packages/
+
+# Microsoft Azure Web Publish
+.publish/
+
+# User secrets (never commit secrets)
+secrets.json
+*.pfx
+*.key
