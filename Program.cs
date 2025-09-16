@@ -62,9 +62,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowSpecificOrigin", policy =>
     {
-        policy.WithOrigins("http://localhost:3000")
+        policy.WithOrigins("http://localhost:5173")
             .AllowAnyHeader()
-            .WithMethods("GET", "POST", "PUT", "DELETE");
+            .WithMethods("GET", "POST", "PUT", "DELETE")
+            .AllowCredentials();
     });
 
     options.AddPolicy("AllowAll",policy =>
@@ -82,6 +83,13 @@ builder.Services.AddCors(options =>
     causing browser errors.
     *Swagger works fine because CORS headers are already applied. 
 */
+
+builder.Services.AddAntiforgery(options =>
+{
+    options.HeaderName = "X-XSRF-TOKEN";
+    options.Cookie.Name = "XSRF-TOKEN";
+    options.Cookie.SameSite = SameSiteMode.Strict;
+});
 
 
 // Controllers + Swagger
@@ -110,12 +118,15 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
-app.UseCors("AllowAll");
+app.UseCors("AllowSpecificOrigin");
 
 // run before RateLimiter
 app.UseMiddleware<IpBlockerMiddleware>();
-
 app.UseRateLimiter();
+
+app.UseAuthentication();
+app.UseAuthorization();
+
 app.MapControllers().RequireRateLimiting("fixed");
 
 app.Run();
