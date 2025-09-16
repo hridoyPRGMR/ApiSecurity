@@ -56,6 +56,34 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
+
+// Cors
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowSpecificOrigin", policy =>
+    {
+        policy.WithOrigins("http://localhost:3000")
+            .AllowAnyHeader()
+            .WithMethods("GET", "POST", "PUT", "DELETE");
+    });
+
+    options.AddPolicy("AllowAll",policy =>
+    {
+        policy.AllowAnyOrigin()
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+/*
+    #Key Points
+    *CORS must come before your middleware that can short-circuit requests (like IP blocking) 
+    so the response still contains the CORS headers.
+    *If you put UseCors after IpBlockerMiddleware, blocked requests will not include CORS headers,
+    causing browser errors.
+    *Swagger works fine because CORS headers are already applied. 
+*/
+
+
 // Controllers + Swagger
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -81,6 +109,8 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
+
+app.UseCors("AllowAll");
 
 // run before RateLimiter
 app.UseMiddleware<IpBlockerMiddleware>();
