@@ -1,44 +1,66 @@
 using System.Threading.RateLimiting;
-using Microsoft.AspNetCore.OpenApi;
+using ApiSecurity.IServices;
+using ApiSecurity.Middlewares;
+using ApiSecurity.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Config
 builder.Configuration.AddJsonFile("appsettings.json", optional: true);
+
+// Database
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection"));
 });
 
+// Services
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<IIpBlocker, IpBlockerService>();
+
+// Rate Limiting
 builder.Services.AddRateLimiter(options =>
 {
-    //Limit each client to 5 requests every 10 seconds
+    options.OnRejected = (context, token) =>
+    {
+        var ip = context.HttpContext.Connection.RemoteIpAddress?.ToString();
+
+        if (!string.IsNullOrEmpty(ip))
+        {
+            var blocker = context.HttpContext.RequestServices.GetRequiredService<IIpBlocker>();
+            blocker.BlockIp(ip, TimeSpan.FromMinutes(2));
+        }
+
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        return new ValueTask();
+    };
+
     options.AddFixedWindowLimiter("fixed", limiterOptions =>
-    {   
-        limiterOptions.PermitLimit = 5;             // Max 5 requests
-        limiterOptions.Window = TimeSpan.FromSeconds(10); // Per 10 seconds
+    {
+        limiterOptions.PermitLimit = 5;
+        limiterOptions.Window = TimeSpan.FromSeconds(10);
+        limiterOptions.QueueLimit = 0; // No queue, immediate rejection
         limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = 2;       // Allow 2 extra in queue
+
+        /*
+            #Behavior of FixedWindowRateLimiter with queue:
+            *First 5 requests → processed immediately. ✅
+            *Next 2 requests → go into queue (wait until a slot frees).
+            *Any request beyond the queue → rejected → triggers OnRejected.
+            *So if you send 5+ requests, the extra requests aren’t rejected immediately; 
+            they just get delayed in the queue, which is why BlockIp never fires.
+        */
     });
 });
 
+// Controllers + Swagger
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
-
-builder.Services.AddOpenApi(options =>
-{
-    options.AddDocumentTransformer((doc, ctx, ct) =>
-    {
-        doc.Info.Title = "API Security";
-        doc.Info.Version = "v1";
-        doc.Info.Description = "Example API with controllers + built-in OpenAPI & Swagger UI";
-        return Task.CompletedTask;
-    });
-});
-
 builder.Services.AddSwaggerGen(c =>
-{
+{   
     c.SwaggerDoc("v1", new OpenApiInfo {
         Title = "API Security",
         Version = "v1",
@@ -50,44 +72,20 @@ var app = builder.Build();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();  
     app.UseSwagger();
     app.UseSwaggerUI(options =>
     {
-        options.RoutePrefix = "swagger";
-        options.SwaggerEndpoint("/openapi/v1.json", "API v1 (OpenAPI doc)");
+        options.RoutePrefix = "";
+        options.SwaggerEndpoint("/swagger/v1/swagger.json", "API v1");
     });
 }
 
 app.UseHttpsRedirection();
-// app.UseAuthorization();
+
+// run before RateLimiter
+app.UseMiddleware<IpBlockerMiddleware>();
 
 app.UseRateLimiter();
-app.MapControllers()
-    .RequireRateLimiting("fixed"); //Apply limiter to all controllers
-
-app.MapGet("/weatherforecast", () =>
-{
-    var summaries = new[]
-    {
-        "Freezing", "Bracing", "Chilly", "Cool", "Mild", "Warm", "Balmy", "Hot", "Sweltering", "Scorching"
-    };
-    var forecast = Enumerable.Range(1, 5).Select(index =>
-        new WeatherForecast
-        (
-            DateOnly.FromDateTime(DateTime.Now.AddDays(index)),
-            Random.Shared.Next(-20, 55),
-            summaries[Random.Shared.Next(summaries.Length)]
-        ))
-        .ToArray();
-    return forecast;
-})
-.WithName("GetWeatherForecast")
-.WithOpenApi();
+app.MapControllers().RequireRateLimiting("fixed");
 
 app.Run();
-
-record WeatherForecast(DateOnly Date, int TemperatureC, string? Summary)
-{
-    public int TemperatureF => 32 + (int)(TemperatureC / 0.5556);
-}
