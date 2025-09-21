@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 using ApiSecurity.IServices;
 using ApiSecurity.Middlewares;
+using ApiSecurity.Repositories;
 using ApiSecurity.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -96,13 +97,16 @@ builder.Services.AddAntiforgery(options =>
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
-{   
-    c.SwaggerDoc("v1", new OpenApiInfo {
+{
+    c.SwaggerDoc("v1", new OpenApiInfo
+    {
         Title = "API Security",
         Version = "v1",
         Description = "Example API (Swashbuckle UI)"
     });
 });
+
+builder.Services.AddScoped<IUserRepository,UserRepository>();
 
 var app = builder.Build();
 
