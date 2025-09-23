@@ -9,7 +9,7 @@ public class AppDbContext : DbContext
 
     public DbSet<Product> Products { get; set; }
     public DbSet<User> Users { get; set; }
-
+    public DbSet<Comment> Comments { get; set; }
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -29,6 +29,16 @@ public class AppDbContext : DbContext
             entity.Property(u => u.Email).IsRequired().HasMaxLength(200);
             entity.Property(u => u.Role).IsRequired().HasMaxLength(50);
             entity.Property(u => u.PasswordHash).IsRequired().HasMaxLength(500);
+        });
+
+        builder.Entity<Comment>(entity =>
+        {
+            entity.HasKey(c => c.Id);
+            entity.HasOne(c => c.Author)
+                .WithMany(u => u.Comments)
+                .HasForeignKey(c => c.AuthorId);
+
+            entity.Property(c => c.Text).IsRequired().HasMaxLength(1000);
         });
     }
 }
