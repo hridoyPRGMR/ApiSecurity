@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>XSS & CSP Test Page</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 20px; }
+        .section { margin: 20px 0; padding: 15px; border: 1px solid #ddd; }
+        .vulnerable { background-color: #ffe6e6; }
+        .safe { background-color: #e6ffe6; }
+        button { padding: 10px; margin: 5px; cursor: pointer; }
+        #comments { margin-top: 20px; }
+        .comment { padding: 10px; margin: 5px 0; border: 1px solid #ccc; }
+    </style>
+</head>
+<body>
+    <h1>XSS & CSP Protection Test</h1>
+    
+    <!-- Test CSP by trying to execute inline script -->
+    <div class="section vulnerable">
+        <h2>❌ This inline script should be BLOCKED by CSP:</h2>
+        <script>
+            console.log("❌ If you see this in console, CSP is NOT working!");
+            // This should be blocked by CSP script-src policy
+        </script>
+        <p><strong>Check browser console:</strong> If CSP is working, you should see a CSP violation error.</p>
+    </div>
+
+    <!-- Test form submission to vulnerable endpoint -->
+    <div class="section vulnerable">
+        <h2>🔴 Test Vulnerable Endpoint (Scripts will be stored but sanitized)</h2>
+        <form id="vulnerableForm">
+            <label>Author ID: <input type="text" id="vulnAuthor" value="test-user"></label><br><br>
+            <label>Comment: <textarea id="vulnText" rows="3" cols="50"><script>alert('Stored XSS!');</script>This is a test comment</textarea></label><br><br>
+            <button type="submit">Submit to Vulnerable Endpoint</button>
+        </form>
+        <div id="vulnResult"></div>
+    </div>
+
+    <!-- Test form submission to safe endpoint -->
+    <div class="section safe">
+        <h2>🟢 Test Safe Endpoint (Scripts will be sanitized)</h2>
+        <form id="safeForm">
+            <label>Author ID: <input type="text" id="safeAuthor" value="test-user"></label><br><br>
+            <label>Comment: <textarea id="safeText" rows="3" cols="50"><script>alert('This will be removed!');</script>This is a safe comment</textarea></label><br><br>
+            <button type="submit">Submit to Safe Endpoint</button>
+        </form>
+        <div id="safeResult"></div>
+    </div>
+
+    <!-- Display comments -->
+    <div class="section">
+        <h2>📄 Stored Comments</h2>
+        <button onclick="loadComments()">Load Comments</button>
+        <div id="comments"></div>
+    </div>
+
+    <!-- The real CSP test: trying to execute stored scripts -->
+    <div class="section vulnerable">
+        <h2>⚠️ CSP Real Test: Executing Stored Scripts</h2>
+        <p>This simulates what happens when malicious scripts are displayed on a page.</p>
+        <button onclick="simulateStoredXSS()">Simulate Stored XSS (Should be blocked by CSP)</button>
+        <div id="xssTest"></div>
+    </div>
+
+    <script>
+        // This script should execute because it's in the same origin
+        console.log("✅ This same-origin script should execute (CSP allows 'self')");
+
+        document.getElementById('vulnerableForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const authorId = document.getElementById('vulnAuthor').value;
+            const text = document.getElementById('vulnText').value;
+            
+            try {
+                const response = await fetch('/api/XssDemo/vulnerable', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ authorId, text })
+                });
+                
+                document.getElementById('vulnResult').innerHTML = 
+                    `<p style="color: green;">✅ Request successful! Script was stored (but server may sanitize it)</p>`;
+            } catch (error) {
+                document.getElementById('vulnResult').innerHTML = 
+                    `<p style="color: red;">❌ Request failed: ${error.message}</p>`;
+            }
+        });
+
+        document.getElementById('safeForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const authorId = document.getElementById('safeAuthor').value;
+            const text = document.getElementById('safeText').value;
+            
+            try {
+                const response = await fetch('/api/XssDemo/safe', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ authorId, text })
+                });
+                
+                document.getElementById('safeResult').innerHTML = 
+                    `<p style="color: green;">✅ Request successful! Script was sanitized by server</p>`;
+            } catch (error) {
+                document.getElementById('safeResult').innerHTML = 
+                    `<p style="color: red;">❌ Request failed: ${error.message}</p>`;
+            }
+        });
+
+        async function loadComments() {
+            try {
+                const response = await fetch('/api/XssDemo');
+                const comments = await response.json();
+                
+                const commentsDiv = document.getElementById('comments');
+                commentsDiv.innerHTML = comments.map(comment => 
+                    `<div class="comment">
+                        <strong>Author:</strong> ${comment.authorId}<br>
+                        <strong>Text:</strong> ${comment.text}
+                    </div>`
+                ).join('');
+            } catch (error) {
+                document.getElementById('comments').innerHTML = 
+                    `<p style="color: red;">❌ Failed to load comments: ${error.message}</p>`;
+            }
+        }
+
+        function simulateStoredXSS() {
+            // This simulates what would happen if we displayed user content without sanitization
+            // CSP should block this from executing
+            const maliciousContent = '<script>alert("XSS Attack! If you see this alert, CSP failed!");<\/script><p>Malicious content loaded</p>';
+            
+            // This is what you should NEVER do in real applications
+            document.getElementById('xssTest').innerHTML = maliciousContent;
+            
+            // If CSP is working properly, the script won't execute and you'll see a CSP violation in console
+        }
+    </script>
+
+    <div style="margin-top: 30px; padding: 15px; background-color: #f0f0f0;">
+        <h3>🔍 How to Verify CSP is Working:</h3>
+        <ol>
+            <li><strong>Check Browser Console:</strong> Look for CSP violation errors</li>
+            <li><strong>Try the inline script test:</strong> The red section at top should show CSP violations</li>
+            <li><strong>Submit forms:</strong> API requests will succeed (CSP doesn't block API calls)</li>
+            <li><strong>Simulate stored XSS:</strong> Click the simulation button - script should NOT execute</li>
+            <li><strong>Network Tab:</strong> Verify CSP headers are present in responses</li>
+        </ol>
+    </div>
+</body>
+</html>

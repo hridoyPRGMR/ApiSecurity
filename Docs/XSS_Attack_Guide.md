@@ -246,31 +246,76 @@ function UnsafeComment({ text }) {
 
 ### 3. Content Security Policy (CSP)
 
-Add CSP headers to prevent XSS execution:
+Add CSP headers to prevent XSS execution. **Important:** CSP middleware must be placed BEFORE static file serving to ensure headers are applied to HTML files.
 
 ```csharp
-// In Program.cs
+// In Program.cs - Environment-specific CSP configuration
 app.Use(async (context, next) =>
 {
-    context.Response.Headers.Add("Content-Security-Policy", 
-        "default-src 'self'; " +
-        "script-src 'self' 'unsafe-inline'; " +
-        "style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data: https:; " +
-        "font-src 'self' https:; " +
-        "connect-src 'self'; " +
-        "frame-ancestors 'none';"
-    );
+    // Development CSP (allows inline scripts for Swagger)
+    if (app.Environment.IsDevelopment())
+    {
+        context.Response.Headers.Add("Content-Security-Policy", 
+            "default-src 'self'; " +
+            "script-src 'self' 'unsafe-inline'; " + // Allow inline scripts for Swagger UI
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: https:; " +
+            "font-src 'self' https:; " +
+            "connect-src 'self'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'self'; " +
+            "object-src 'none';");
+    }
+    else
+    {
+        // Production CSP (more restrictive - blocks inline scripts)
+        context.Response.Headers.Add("Content-Security-Policy", 
+            "default-src 'self'; " +
+            "script-src 'self'; " + // NO 'unsafe-inline' - blocks all inline scripts
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: https:; " +
+            "font-src 'self' https:; " +
+            "connect-src 'self'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'self'; " +
+            "object-src 'none';");
+    }
+    
+    // Additional security headers
+    context.Response.Headers.Add("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.Add("X-Frame-Options", "DENY");
+    context.Response.Headers.Add("X-XSS-Protection", "1; mode=block");
+    context.Response.Headers.Add("Referrer-Policy", "strict-origin-when-cross-origin");
+    
     await next();
 });
+
+// IMPORTANT: Static files must come AFTER CSP middleware
+app.UseStaticFiles();
 ```
 
 **CSP Directives:**
 - `default-src 'self'` - Only load resources from same origin
-- `script-src 'self'` - Only execute scripts from same origin
-- `style-src 'self'` - Only load stylesheets from same origin
+- `script-src 'self'` - Only execute scripts from same origin (production)
+- `script-src 'self' 'unsafe-inline'` - Allow inline scripts (development only, for Swagger)
+- `style-src 'self' 'unsafe-inline'` - Allow stylesheets and inline styles
 - `img-src 'self' data: https:` - Allow images from same origin, data URLs, and HTTPS
+- `font-src 'self' https:` - Allow fonts from same origin and HTTPS sources
+- `connect-src 'self'` - Only allow AJAX/fetch requests to same origin
 - `frame-ancestors 'none'` - Prevent embedding in frames (clickjacking protection)
+- `base-uri 'self'` - Restrict base tag to same origin
+- `object-src 'none'` - Disable plugins like Flash
+
+**Additional Security Headers:**
+- `X-Content-Type-Options: nosniff` - Prevents MIME type sniffing
+- `X-Frame-Options: DENY` - Prevents clickjacking attacks
+- `X-XSS-Protection: 1; mode=block` - Enables browser XSS filtering
+- `Referrer-Policy: strict-origin-when-cross-origin` - Controls referrer information
+
+**Environment-Specific Behavior:**
+- **Development Mode:** Allows `'unsafe-inline'` for Swagger UI compatibility
+- **Production Mode:** Blocks all inline scripts for maximum security
+- **Middleware Order:** CSP must come before `UseStaticFiles()` to apply headers to HTML files
 
 ### 4. Input Validation
 
@@ -302,6 +347,59 @@ builder.Services.ConfigureApplicationCookie(options =>
 ```
 
 ## 🧪 Testing Your XSS Defenses
+
+### Interactive Testing Pages
+
+The project includes comprehensive test pages to validate XSS protection:
+
+#### 1. Basic XSS Test Page (`/test-xss.html`)
+- Tests inline script execution
+- Form submission to vulnerable and safe endpoints
+- Comments display and XSS simulation
+- CSP violation monitoring
+
+#### 2. Advanced CSP Test Page (`/csp-test.html`)
+- Real-time CSP header analysis
+- Environment detection (Development vs Production)
+- Multiple XSS attack vector testing
+- Interactive security header verification
+
+**Access the test pages:**
+```
+https://localhost:5001/test-xss.html
+https://localhost:5001/csp-test.html
+```
+
+### CSP Testing Workflow
+
+1. **Start your application**
+2. **Open browser developer tools** (F12)
+3. **Navigate to test pages**
+4. **Check Console tab** for CSP violations
+5. **Monitor Network tab** for security headers
+6. **Test different attack payloads**
+
+### Expected CSP Behavior
+
+**Development Mode:**
+- ✅ Inline scripts execute (for Swagger compatibility)
+- ⚠️ CSP allows `'unsafe-inline'`
+- 🔍 Some XSS payloads may execute
+
+**Production Mode:**
+- ❌ Inline scripts blocked
+- 🛡️ CSP restricts to `'self'` only
+- ✅ XSS payloads prevented
+
+### Debugging CSP Issues
+
+If CSP headers are not found:
+
+1. **Check middleware order** in Program.cs
+2. **Verify static file configuration**
+3. **Clear browser cache**
+4. **Restart application**
+5. **Check browser Network tab** for actual headers
 
 ### Automated Testing
 
@@ -391,6 +489,111 @@ public async Task PostSafe_ShouldRemoveEventHandlers()
 <link rel=stylesheet href="javascript:alert(1)">
 ```
 
+## 🔧 CSP Troubleshooting Guide
+
+### Common Issues and Solutions
+
+#### Issue: "No CSP headers found"
+
+**Possible Causes:**
+1. **Middleware Order Problem** - CSP middleware is after static files
+2. **Browser Cache** - Old responses cached without headers
+3. **Development vs Production** - Environment detection issues
+
+**Solutions:**
+```csharp
+// CORRECT middleware order in Program.cs
+app.UseHttpsRedirection();
+
+// 1. CSP middleware FIRST
+app.Use(async (context, next) => { /* CSP headers */ });
+
+// 2. Static files AFTER CSP
+app.UseStaticFiles();
+
+// 3. Other middlewares follow
+app.UseCors("AllowSpecificOrigin");
+```
+
+#### Issue: Inline scripts still executing in production
+
+**Check:**
+1. Environment detection: `app.Environment.IsDevelopment()`
+2. CSP policy doesn't include `'unsafe-inline'` in production
+3. Browser cache cleared
+
+#### Issue: Swagger UI broken with strict CSP
+
+**Solution:** Use environment-specific policies
+```csharp
+if (app.Environment.IsDevelopment())
+{
+    // Allow unsafe-inline for Swagger
+    "script-src 'self' 'unsafe-inline';"
+}
+else
+{
+    // Strict policy for production
+    "script-src 'self';"
+}
+```
+
+### CSP Violation Monitoring
+
+**Browser Console Messages:**
+- ❌ `Refused to execute inline script because it violates CSP`
+- ❌ `Refused to load the script because it violates CSP`
+- ✅ `External script loaded successfully`
+
+**Network Tab Verification:**
+1. Check Response Headers for `Content-Security-Policy`
+2. Verify header values match your configuration
+3. Ensure headers present on static HTML files
+
+## 📈 Security Architecture Overview
+
+### Defense-in-Depth Layers
+
+```
+Client Request
+     ↓
+┌───────────────────────┐
+│  1. CSP Headers (Client)   │
+│     - Block script execution│
+│     - Prevent data exfiltration│
+├───────────────────────┤
+│  2. Input Validation       │
+│     - Model binding        │
+│     - Data annotations     │
+├───────────────────────┤
+│  3. Server Sanitization   │
+│     - HtmlSanitizer        │
+│     - Tag/attribute removal│
+├───────────────────────┤
+│  4. Output Encoding       │
+│     - HTML entity encoding │
+│     - Framework protection │
+└───────────────────────┘
+     ↓
+ Database Storage
+```
+
+### Security Flow Analysis
+
+1. **Malicious Input Submitted** → Server endpoint
+2. **Input Validation** → Model binding checks
+3. **Server-Side Sanitization** → HtmlSanitizer removes dangerous content
+4. **Database Storage** → Clean content stored
+5. **Output Display** → Additional encoding applied
+6. **Client-Side Execution** → CSP blocks any remaining threats
+
+### Key Takeaways
+
+- **CSP is client-side protection** - doesn't block API requests
+- **Server sanitization is primary defense** - removes threats at storage
+- **Both layers are essential** - defense-in-depth approach
+- **Environment-specific policies** - balance security and functionality
+
 ## 🛡️ XSS Prevention Checklist
 
 ### ✅ Server-Side Defenses
@@ -398,8 +601,9 @@ public async Task PostSafe_ShouldRemoveEventHandlers()
 - [ ] **Input Sanitization** - Use HtmlSanitizer or similar library
 - [ ] **Output Encoding** - Encode data when displaying in HTML
 - [ ] **Input Validation** - Reject input with suspicious patterns
-- [ ] **Content Security Policy** - Implement strict CSP headers
+- [ ] **Content Security Policy** - Implement environment-specific CSP headers
 - [ ] **HttpOnly Cookies** - Prevent JavaScript access to session cookies
+- [ ] **Middleware Order** - Ensure CSP middleware comes before static files
 
 ### ✅ Client-Side Defenses
 
@@ -407,22 +611,35 @@ public async Task PostSafe_ShouldRemoveEventHandlers()
 - [ ] **Safe DOM APIs** - Use `textContent` instead of `innerHTML`
 - [ ] **Validate URLs** - Check `href` and `src` attributes before use
 - [ ] **Escape User Data** - Always encode before inserting into DOM
+- [ ] **CSP Compliance** - Avoid inline scripts in production
+
+### ✅ CSP Configuration
+
+- [ ] **Environment Detection** - Different policies for development/production
+- [ ] **Development CSP** - Allow `'unsafe-inline'` for Swagger compatibility
+- [ ] **Production CSP** - Strict policy blocking inline scripts
+- [ ] **Additional Headers** - Include X-Frame-Options, X-Content-Type-Options
+- [ ] **Static File Order** - CSP middleware before `UseStaticFiles()`
+- [ ] **Header Verification** - Test CSP headers in browser network tab
 
 ### ✅ Additional Security Measures
 
 - [ ] **Regular Security Audits** - Test for XSS vulnerabilities regularly
 - [ ] **Developer Training** - Educate team on secure coding practices
 - [ ] **Automated Scanning** - Use tools like OWASP ZAP, Burp Suite
-- [ ] **Security Headers** - Implement X-Frame-Options, X-Content-Type-Options
+- [ ] **Security Headers** - Implement complete security header suite
+- [ ] **Test Pages** - Use interactive test pages for validation
 
 ### ✅ Code Review Checklist
 
 - [ ] No direct assignment to `innerHTML` with user data
 - [ ] All user input is sanitized before storage
 - [ ] Output encoding is applied when displaying user data
-- [ ] CSP headers are properly configured
+- [ ] CSP headers are properly configured for environment
 - [ ] Event handlers don't execute user-controlled JavaScript
 - [ ] URL validation for `href` and `src` attributes
+- [ ] Middleware pipeline order is correct
+- [ ] Environment-specific security policies implemented
 
 ## 🔧 Implementation Examples
 

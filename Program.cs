@@ -123,6 +123,51 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 
+// Content Security Policy (CSP) Headers for XSS Protection
+// IMPORTANT: Must come BEFORE static files to apply headers to HTML files
+app.Use(async (context, next) =>
+{
+    // Development CSP (allows inline scripts for Swagger)
+    if (app.Environment.IsDevelopment())
+    {
+        context.Response.Headers.Add("Content-Security-Policy", 
+            "default-src 'self'; " +
+            "script-src 'self' 'unsafe-inline'; " + // Allow inline scripts for Swagger UI
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: https:; " +
+            "font-src 'self' https:; " +
+            "connect-src 'self'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'self'; " +
+            "object-src 'none';");
+    }
+    else
+    {
+        // Production CSP (more restrictive - blocks inline scripts)
+        context.Response.Headers.Add("Content-Security-Policy", 
+            "default-src 'self'; " +
+            "script-src 'self'; " + // NO 'unsafe-inline' - blocks all inline scripts
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: https:; " +
+            "font-src 'self' https:; " +
+            "connect-src 'self'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'self'; " +
+            "object-src 'none';");
+    }
+    
+    // Additional security headers
+    context.Response.Headers.Add("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.Add("X-Frame-Options", "DENY");
+    context.Response.Headers.Add("X-XSS-Protection", "1; mode=block");
+    context.Response.Headers.Add("Referrer-Policy", "strict-origin-when-cross-origin");
+    
+    await next();
+});
+
+// Serve static files for XSS testing (AFTER security headers)
+app.UseStaticFiles();
+
 app.UseCors("AllowSpecificOrigin");
 
 // run before RateLimiter
