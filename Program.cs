@@ -22,6 +22,7 @@ builder.Services.AddDbContext<AppDbContext>(options =>
 // Services
 builder.Services.AddMemoryCache();
 builder.Services.AddSingleton<IIpBlocker, IpBlockerService>();
+builder.Services.AddSingleton<IVpnAccessControl, VpnAccessControlService>();
 
 // Rate Limiting
 builder.Services.AddRateLimiter(options =>
@@ -134,8 +135,13 @@ builder.Services.AddScoped<ICommentRepository, CommentRepository>();
 
 var app = builder.Build();
 
+// Allow localhost for development testing
 if (app.Environment.IsDevelopment())
 {
+    var vpnService = app.Services.GetRequiredService<IVpnAccessControl>();
+    vpnService.AddAllowedIpRange("127.0.0.0/8");  // Allow IPv4 localhost
+    vpnService.AddAllowedIpRange("::1/128");       // Allow IPv6 localhost
+    
     app.UseSwagger();
     app.UseSwaggerUI(options =>
     {
@@ -152,6 +158,9 @@ app.UseXssProtection();
 app.UseHttpsRedirection();
 
 app.UseCors("AllowSpecificOrigin");
+
+// VPN Access Control - only allow requests from trusted networks/VPN
+app.UseMiddleware<VpnAccessMiddleware>();
 
 // run before RateLimiter
 app.UseMiddleware<IpBlockerMiddleware>();
