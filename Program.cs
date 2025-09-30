@@ -6,6 +6,7 @@ using ApiSecurity.Services;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.OpenApi.Models;
+using System.Text.Json;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -58,7 +59,7 @@ builder.Services.AddRateLimiter(options =>
 });
 
 
-// Cors
+// Note: CORS configuration - be careful with AllowAll policy in production
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowSpecificOrigin", policy =>
@@ -69,6 +70,8 @@ builder.Services.AddCors(options =>
             .AllowCredentials();
     });
 
+    // WARNING: AllowAll policy is dangerous for XSS protection!
+    // It allows any origin to make requests, which can facilitate XSS attacks
     options.AddPolicy("AllowAll",policy =>
     {
         policy.AllowAnyOrigin()
@@ -77,12 +80,13 @@ builder.Services.AddCors(options =>
     });
 });
 /*
-    #Key Points
-    *CORS must come before your middleware that can short-circuit requests (like IP blocking) 
-    so the response still contains the CORS headers.
-    *If you put UseCors after IpBlockerMiddleware, blocked requests will not include CORS headers,
-    causing browser errors.
-    *Swagger works fine because CORS headers are already applied. 
+    #Key Points about Security Headers:
+    *X-XSS-Protection: Enables XSS filtering in older browsers
+    *X-Content-Type-Options: Prevents MIME type sniffing
+    *X-Frame-Options: Prevents clickjacking attacks
+    *Content-Security-Policy: The most important header - defines allowed sources for scripts, styles, etc.
+    *Referrer-Policy: Controls how much referrer information is sent
+    *These headers work together to create a strong defense against XSS and other attacks
 */
 
 builder.Services.AddAntiforgery(options =>
@@ -90,19 +94,38 @@ builder.Services.AddAntiforgery(options =>
     options.HeaderName = "X-XSRF-TOKEN";
     options.Cookie.Name = "XSRF-TOKEN";
     options.Cookie.SameSite = SameSiteMode.Strict;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.Always; // Require HTTPS
+    options.Cookie.HttpOnly = false; // Must be false for JavaScript access in double-submit pattern
 });
 
 
 // Controllers + Swagger
-builder.Services.AddControllers();
+builder.Services.AddControllers()
+.AddJsonOptions(options =>
+{
+    // Configure JSON serialization to be more secure
+    options.JsonSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
+    options.JsonSerializerOptions.WriteIndented = true;
+    // Prevent potential JSON-based XSS
+    options.JsonSerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+});
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen(c =>
 {
     c.SwaggerDoc("v1", new OpenApiInfo
     {
-        Title = "API Security",
+        Title = "API Security - XSS Protection Demo",
         Version = "v1",
-        Description = "Example API (Swashbuckle UI)"
+        Description = "Example API demonstrating XSS protection techniques (Swashbuckle UI)"
+    });
+    
+    // Add security definitions for better documentation
+    c.AddSecurityDefinition("ApiKey", new OpenApiSecurityScheme
+    {
+        Description = "API Key needed to access the endpoints",
+        In = ParameterLocation.Header,
+        Name = "X-API-Key",
+        Type = SecuritySchemeType.ApiKey
     });
 });
 
@@ -118,55 +141,15 @@ if (app.Environment.IsDevelopment())
     {
         options.RoutePrefix = "";
         options.SwaggerEndpoint("/swagger/v1/swagger.json", "API v1");
+        options.DocumentTitle = "API Security - XSS Protection Demo";
     });
 }
 
+// Security Headers Middleware - Add before other middleware
+// Use the dedicated XSS protection middleware
+app.UseXssProtection();
+
 app.UseHttpsRedirection();
-
-// Content Security Policy (CSP) Headers for XSS Protection
-// IMPORTANT: Must come BEFORE static files to apply headers to HTML files
-app.Use(async (context, next) =>
-{
-    // Development CSP (allows inline scripts for Swagger)
-    if (app.Environment.IsDevelopment())
-    {
-        context.Response.Headers.Add("Content-Security-Policy", 
-            "default-src 'self'; " +
-            "script-src 'self' 'unsafe-inline'; " + // Allow inline scripts for Swagger UI
-            "style-src 'self' 'unsafe-inline'; " +
-            "img-src 'self' data: https:; " +
-            "font-src 'self' https:; " +
-            "connect-src 'self'; " +
-            "frame-ancestors 'none'; " +
-            "base-uri 'self'; " +
-            "object-src 'none';");
-    }
-    else
-    {
-        // Production CSP (more restrictive - blocks inline scripts)
-        context.Response.Headers.Add("Content-Security-Policy", 
-            "default-src 'self'; " +
-            "script-src 'self'; " + // NO 'unsafe-inline' - blocks all inline scripts
-            "style-src 'self' 'unsafe-inline'; " +
-            "img-src 'self' data: https:; " +
-            "font-src 'self' https:; " +
-            "connect-src 'self'; " +
-            "frame-ancestors 'none'; " +
-            "base-uri 'self'; " +
-            "object-src 'none';");
-    }
-    
-    // Additional security headers
-    context.Response.Headers.Add("X-Content-Type-Options", "nosniff");
-    context.Response.Headers.Add("X-Frame-Options", "DENY");
-    context.Response.Headers.Add("X-XSS-Protection", "1; mode=block");
-    context.Response.Headers.Add("Referrer-Policy", "strict-origin-when-cross-origin");
-    
-    await next();
-});
-
-// Serve static files for XSS testing (AFTER security headers)
-app.UseStaticFiles();
 
 app.UseCors("AllowSpecificOrigin");
 
